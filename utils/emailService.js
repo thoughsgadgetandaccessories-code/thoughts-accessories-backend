@@ -1,4 +1,3 @@
-const nodemailer = require('nodemailer');
 const EmailSettings = require('../models/EmailSettings');
 
 const WARRANTY_POLICY_HTML = `
@@ -18,26 +17,49 @@ const WARRANTY_POLICY_HTML = `
   </div>
 `;
 
-async function getTransporter() {
+async function getBrevoConfig() {
   const settings = await EmailSettings.findOne();
-  if (!settings || !settings.enabled) {
-    throw new Error('Email sending is not enabled. Admin must configure & enable Email Settings.');
+  const apiKey = (process.env.BREVO_API_KEY || settings?.smtpPass || '').trim();
+  const senderEmail = (process.env.BREVO_SENDER_EMAIL || settings?.senderEmail || '').trim();
+  const senderName = (process.env.BREVO_SENDER_NAME || settings?.senderName || 'Thoughts Accessories').trim();
+  const envConfigured = Boolean(process.env.BREVO_API_KEY && process.env.BREVO_SENDER_EMAIL);
+
+  if (!envConfigured && settings && !settings.enabled) {
+    throw new Error('Email sending is not enabled. Enable Email Settings or set BREVO_API_KEY & BREVO_SENDER_EMAIL in Render.');
   }
-  if (!settings.smtpUser || !settings.smtpPass || !settings.senderEmail) {
-    throw new Error('Incomplete SMTP credentials in Admin Email Settings.');
+  if (!apiKey) {
+    throw new Error('Missing Brevo API Key. Set BREVO_API_KEY in Render or paste it into Admin Email Settings -> SMTP Password.');
+  }
+  if (!senderEmail) {
+    throw new Error('Missing verified Sender Email. Set BREVO_SENDER_EMAIL in Render or Admin Email Settings -> Sender Email.');
   }
 
-  const transporter = nodemailer.createTransport({
-    host: settings.smtpHost || 'smtp.gmail.com',
-    port: Number(settings.smtpPort) || 587,
-    secure: Boolean(settings.smtpSecure),
-    auth: {
-      user: settings.smtpUser,
-      pass: settings.smtpPass,
+  return { apiKey, senderEmail, senderName };
+}
+
+async function sendViaBrevo({ to, subject, html }) {
+  const { apiKey, senderEmail, senderName } = await getBrevoConfig();
+
+  const res = await fetch('https://api.brevo.com/v3/smtp/email', {
+    method: 'POST',
+    headers: {
+      accept: 'application/json',
+      'content-type': 'application/json',
+      'api-key': apiKey,
     },
+    body: JSON.stringify({
+      sender: { name: senderName, email: senderEmail },
+      to: [{ email: to }],
+      subject,
+      htmlContent: html,
+    }),
   });
 
-  return { transporter, settings };
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) {
+    throw new Error(data.message || `Brevo API failed with status ${res.status}`);
+  }
+  return data;
 }
 
 function buildInvoiceHtml(sale) {
@@ -117,36 +139,28 @@ function buildInvoiceHtml(sale) {
 }
 
 async function sendInvoiceEmail(sale, targetEmail) {
-  const recipient = targetEmail || sale.customer?.email;
+  const recipient = (targetEmail || sale.customer?.email || '').trim();
   if (!recipient) {
     throw new Error('Customer email address is required to send invoice.');
   }
 
-  const { transporter, settings } = await getTransporter();
-  const html = buildInvoiceHtml(sale);
-
-  const info = await transporter.sendMail({
-    from: `"${settings.senderName || 'Thoughts Accessories'}" <${settings.senderEmail}>`,
+  return sendViaBrevo({
     to: recipient,
     subject: `Invoice ${sale.invoiceNumber} — Thoughts Accessories`,
-    html,
+    html: buildInvoiceHtml(sale),
   });
-
-  return info;
 }
 
 async function sendTestEmail(toEmail) {
-  const { transporter, settings } = await getTransporter();
-  const info = await transporter.sendMail({
-    from: `"${settings.senderName || 'Thoughts Accessories'}" <${settings.senderEmail}>`,
-    to: toEmail,
-    subject: 'Thoughts Accessories — SMTP Test Email',
+  const { senderEmail } = await getBrevoConfig();
+  return sendViaBrevo({
+    to: toEmail.trim(),
+    subject: 'Thoughts Accessories — Brevo Email Test',
     html: `<div style="font-family:Arial,sans-serif;padding:20px;border:1px solid #E2E8F0;border-radius:8px;">
       <h2 style="color:#1D4ED8;margin-top:0;">Thoughts Accessories</h2>
-      <p>Your Admin SMTP email configuration is working properly. Customer invoices will be sent from <strong>${settings.senderEmail}</strong>.</p>
+      <p>Your Brevo HTTP API email configuration is working properly. Customer invoices will be sent from <strong>${senderEmail}</strong>.</p>
     </div>`,
   });
-  return info;
 }
 
 module.exports = { sendInvoiceEmail, sendTestEmail };
