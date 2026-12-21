@@ -5,13 +5,13 @@ const WARRANTY_POLICY_HTML = `
     <div style="font-weight:700;color:#0F172A;font-size:13px;margin-bottom:6px;">Warranty &amp; Customer Service Policy</div>
     <div style="font-style:italic;color:#0F766E;margin-bottom:8px;">Your satisfaction is our priority!</div>
     <ol style="margin:0;padding-left:18px;">
-      <li>Warranty coverage will be provided according to the specified warranty period for each product.</li>
-      <li>The original purchase receipt (Money Receipt / Invoice) must be presented to claim warranty service.</li>
-      <li>Warranty applies strictly to manufacturing defects only.</li>
-      <li>Damage caused by physical breakage, liquid/water ingress, misuse, or unauthorized repair is not covered under warranty.</li>
-      <li>Under applicable warranty terms, the product will be repaired or replaced.</li>
-      <li>Returns and refunds are governed by our Return &amp; Refund Policy.</li>
-      <li>All products will undergo technical inspection before a warranty claim is approved.</li>
+      <li>প্রতিটি পণ্যের নির্ধারিত ওয়ারেন্টি সময়সীমা অনুযায়ী ওয়ারেন্টি সুবিধা প্রদান করা হবে।</li>
+      <li>ওয়ারেন্টি দাবি করার ক্ষেত্রে মূল ক্রয় রসিদ (Money Receipt) প্রদর্শন করতে হবে।</li>
+      <li>ওয়ারেন্টি শুধুমাত্র পণ্যের উৎপাদনজনিত ত্রুটির (Manufacturing Defects) ক্ষেত্রে প্রযোজ্য হবে।</li>
+      <li>পণ্য ভাঙা, পানি প্রবেশ, ভুল ব্যবহার অথবা অননুমোদিত মেরামতের কারণে ক্ষতি হলে ওয়ারেন্টি প্রযোজ্য হবে না।</li>
+      <li>প্রযোজ্য ওয়ারেন্টির শর্ত অনুযায়ী পণ্য মেরামত অথবা পরিবর্তন করে দেওয়া হবে।</li>
+      <li>পণ্য ফেরত ও টাকা ফেরতের ক্ষেত্রে আমাদের Return & Refund Policy অনুসরণ করা হবে।</li>
+      <li>ওয়ারেন্টি দাবি গ্রহণের আগে পণ্যটি পরীক্ষা-নিরীক্ষা করা হবে।</li>
     </ol>
     <div style="margin-top:8px;font-weight:600;color:#1D4ED8;">Thank you sincerely for shopping with Thoughts Accessories!</div>
   </div>
