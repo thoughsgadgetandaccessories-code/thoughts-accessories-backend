@@ -38,10 +38,20 @@ const productSchema = new mongoose.Schema(
     lowStockThreshold: { type: Number, default: 5, min: 0 },
     defaultWarrantyMonths: { type: Number, default: 6, min: 0 },
     description: { type: String, trim: true, default: '' },
+    // Protector Box System fields (single source of truth with inventory/sales/reports)
+    isProtector: { type: Boolean, default: false },
+    boxNumber: { type: String, trim: true, uppercase: true, default: '' },
+    compatibleModels: [{ type: String, trim: true }],
     stockHistory: [stockHistorySchema],
     voidHistory: [voidHistorySchema],
   },
   { timestamps: true }
+);
+
+// Unique boxNumber only when non-empty string
+productSchema.index(
+  { boxNumber: 1 },
+  { unique: true, partialFilterExpression: { boxNumber: { $type: 'string', $gt: '' } } }
 );
 
 module.exports = mongoose.model('Product', productSchema);

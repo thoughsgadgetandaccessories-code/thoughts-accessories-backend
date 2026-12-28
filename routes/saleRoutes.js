@@ -14,13 +14,13 @@ async function generateInvoiceNumber() {
   const y = now.getFullYear();
   const m = String(now.getMonth() + 1).padStart(2, '0');
   const d = String(now.getDate()).padStart(2, '0');
-  const prefix = `INV-${y}${m}${d}`;
+  const prefix = `INV-${y}${m}${d}-`;
   const countToday = await Sale.countDocuments({ invoiceNumber: { $regex: `^${prefix}` } });
-  return `${prefix}-${String(countToday + 1).padStart(4, '0')}`;
+  return `${prefix}${String(countToday + 1).padStart(4, '0')}`;
 }
 
 // GET /api/sales
-router.get('/', requirePermission('invoices_view', 'pos_sell', 'reports_profit'), async (req, res) => {
+router.get('/', requirePermission('invoices_view', 'pos_sell'), async (req, res) => {
   try {
     const { search, status, startDate, endDate } = req.query;
     const query = {};
@@ -44,7 +44,8 @@ router.get('/', requirePermission('invoices_view', 'pos_sell', 'reports_profit')
         { invoiceNumber: { $regex: search, $options: 'i' } },
         { 'customer.name': { $regex: search, $options: 'i' } },
         { 'customer.phone': { $regex: search, $options: 'i' } },
-        { 'customer.email': { $regex: search, $options: 'i' } },
+        { 'items.imeiOrSerial': { $regex: search, $options: 'i' } },
+        { 'items.deviceModel': { $regex: search, $options: 'i' } },
       ];
     }
 
@@ -56,7 +57,7 @@ router.get('/', requirePermission('invoices_view', 'pos_sell', 'reports_profit')
 });
 
 // GET /api/sales/:id
-router.get('/:id', requirePermission('invoices_view', 'pos_sell', 'warranty_manage'), async (req, res) => {
+router.get('/:id', requirePermission('invoices_view', 'pos_sell'), async (req, res) => {
   try {
     const sale = await Sale.findById(req.params.id);
     if (!sale) return res.status(404).json({ message: 'Invoice not found' });
@@ -110,7 +111,7 @@ router.post('/', requirePermission('pos_sell'), async (req, res) => {
     for (const item of items) {
       const product = await Product.findById(item.productId);
       if (!product) {
-        return res.status(404).json({ message: `Product not found` });
+        return res.status(404).json({ message: 'Product not found' });
       }
       const qty = Number(item.quantity);
       if (!qty || qty < 1) {
@@ -122,7 +123,20 @@ router.post('/', requirePermission('pos_sell'), async (req, res) => {
         });
       }
 
-      const unitPrice = item.sellingPrice !== undefined ? Number(item.sellingPrice) : product.sellingPrice;
+      // Strictly require typed selling price >= default sellingPrice.
+      // Lowering price below default MUST go through the Discount field.
+      if (item.sellingPrice === undefined || item.sellingPrice === null || item.sellingPrice === '') {
+        return res.status(400).json({
+          message: `Please enter selling price for ${product.name}`,
+        });
+      }
+      const unitPrice = Number(item.sellingPrice);
+      if (Number.isNaN(unitPrice) || unitPrice < product.sellingPrice) {
+        return res.status(400).json({
+          message: `Selling price for "${product.name}" cannot be lower than the default price. Use the Discount field to reduce the price.`,
+        });
+      }
+
       const lineTotal = unitPrice * qty;
       const lineCost = product.buyingPrice * qty;
 
@@ -133,11 +147,13 @@ router.post('/', requirePermission('pos_sell'), async (req, res) => {
         product: product._id,
         name: product.name,
         sku: product.sku,
-        imeiOrSerial: item.imeiOrSerial || '',
+        deviceModel: String(item.deviceModel || '').trim(),
+        imeiOrSerial: String(item.imeiOrSerial || '').trim(),
         warrantyMonths:
           item.warrantyMonths !== undefined ? Number(item.warrantyMonths) : product.defaultWarrantyMonths,
         quantity: qty,
         buyingPrice: product.buyingPrice,
+        defaultSellingPrice: product.sellingPrice,
         sellingPrice: unitPrice,
         total: lineTotal,
       });
@@ -276,11 +292,10 @@ router.post('/:id/void', requirePermission('invoices_void'), async (req, res) =>
     const sale = await Sale.findById(req.params.id);
     if (!sale) return res.status(404).json({ message: 'Invoice not found' });
     if (sale.status === 'voided') {
-      return res.status(400).json({ message: 'This invoice is already voided' });
+      return res.status(400).json({ message: 'Invoice is already voided' });
     }
 
-    const reason = req.body.reason || 'Invoice voided due to entry error';
-    const voidTime = new Date();
+    const reason = (req.body.reason || 'Customer returned / Invoice cancelled').trim();
 
     for (const item of sale.items) {
       const product = await Product.findById(item.product);
@@ -292,7 +307,6 @@ router.post('/:id/void', requirePermission('invoices_void'), async (req, res) =>
           quantityRestored: item.quantity,
           voidedBy: req.user._id,
           voidedByName: req.user.name,
-          voidedAt: voidTime,
           reason,
         });
         await product.save();
@@ -302,7 +316,7 @@ router.post('/:id/void', requirePermission('invoices_void'), async (req, res) =>
     sale.status = 'voided';
     sale.voidedBy = req.user._id;
     sale.voidedByName = req.user.name;
-    sale.voidedAt = voidTime;
+    sale.voidedAt = new Date();
     sale.voidReason = reason;
     await sale.save();
 

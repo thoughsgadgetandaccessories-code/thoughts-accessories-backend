@@ -8,17 +8,40 @@ const router = express.Router();
 
 router.use(protect);
 
+function normalizeModels(input) {
+  if (!input) return [];
+  const raw = Array.isArray(input) ? input : String(input).split(',');
+  const seen = new Set();
+  const clean = [];
+  for (const m of raw) {
+    const trimmed = String(m || '').trim();
+    if (!trimmed) continue;
+    const key = trimmed.toLowerCase();
+    if (!seen.has(key)) {
+      seen.add(key);
+      clean.push(trimmed);
+    }
+  }
+  return clean;
+}
+
 // GET /api/products
 router.get('/', async (req, res) => {
   try {
-    const { search, category, lowStock } = req.query;
+    const { search, category, lowStock, isProtector } = req.query;
     const query = {};
+
+    if (isProtector === 'true') {
+      query.isProtector = true;
+    }
 
     if (search) {
       query.$or = [
         { name: { $regex: search, $options: 'i' } },
         { sku: { $regex: search, $options: 'i' } },
         { brand: { $regex: search, $options: 'i' } },
+        { boxNumber: { $regex: search, $options: 'i' } },
+        { compatibleModels: { $regex: search, $options: 'i' } },
       ];
     }
     if (category) {
@@ -53,6 +76,9 @@ router.post('/', requirePermission('inventory_manage'), async (req, res) => {
       lowStockThreshold = 5,
       defaultWarrantyMonths = 6,
       description = '',
+      isProtector = false,
+      boxNumber = '',
+      compatibleModels = [],
     } = req.body;
 
     if (!name || !sku || !category || buyingPrice === undefined || sellingPrice === undefined) {
@@ -62,6 +88,14 @@ router.post('/', requirePermission('inventory_manage'), async (req, res) => {
     const exists = await Product.findOne({ sku: sku.toUpperCase().trim() });
     if (exists) {
       return res.status(400).json({ message: `SKU ${sku.toUpperCase()} already exists` });
+    }
+
+    const cleanBox = String(boxNumber || '').trim().toUpperCase();
+    if (cleanBox) {
+      const boxExists = await Product.findOne({ boxNumber: cleanBox });
+      if (boxExists) {
+        return res.status(400).json({ message: `Box number "${cleanBox}" is already assigned to ${boxExists.name}` });
+      }
     }
 
     const initialStock = Number(stock) || 0;
@@ -90,6 +124,9 @@ router.post('/', requirePermission('inventory_manage'), async (req, res) => {
       lowStockThreshold: Number(lowStockThreshold),
       defaultWarrantyMonths: Number(defaultWarrantyMonths),
       description,
+      isProtector: Boolean(isProtector) || Boolean(cleanBox),
+      boxNumber: cleanBox,
+      compatibleModels: normalizeModels(compatibleModels),
       stockHistory,
     });
 
@@ -203,6 +240,90 @@ router.post('/bulk', requirePermission('inventory_manage'), async (req, res) => 
   }
 });
 
+// POST /api/products/:id/protector/models — Add compatible mobile model (Seller & Admin allowed; cannot remove/edit box)
+router.post('/:id/protector/models', requirePermission('pos_sell', 'inventory_manage'), async (req, res) => {
+  try {
+    const product = await Product.findById(req.params.id);
+    if (!product) return res.status(404).json({ message: 'Product not found' });
+
+    const clean = String(req.body.model || '').trim();
+    if (!clean) {
+      return res.status(400).json({ message: 'Mobile model name is required' });
+    }
+
+    const exists = (product.compatibleModels || []).some(
+      (m) => m.toLowerCase() === clean.toLowerCase()
+    );
+    if (exists) {
+      return res.status(400).json({ message: `"${clean}" is already listed in this box` });
+    }
+
+    product.isProtector = true;
+    product.compatibleModels.push(clean);
+    await product.save();
+    const populated = await product.populate('category', 'name');
+    res.json(populated);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
+// PATCH /api/products/:id/protector — Quick update Box # and compatible mobile models
+router.patch('/:id/protector', requirePermission('inventory_manage'), async (req, res) => {
+  try {
+    const product = await Product.findById(req.params.id);
+    if (!product) return res.status(404).json({ message: 'Product not found' });
+
+    const { isProtector, boxNumber, compatibleModels, addModel, removeModel } = req.body;
+
+    if (isProtector !== undefined) {
+      product.isProtector = Boolean(isProtector);
+    }
+
+    if (boxNumber !== undefined) {
+      const cleanBox = String(boxNumber || '').trim().toUpperCase();
+      if (cleanBox && cleanBox !== product.boxNumber) {
+        const dup = await Product.findOne({ boxNumber: cleanBox, _id: { $ne: product._id } });
+        if (dup) {
+          return res.status(400).json({ message: `Box number "${cleanBox}" is already assigned to ${dup.name}` });
+        }
+      }
+      product.boxNumber = cleanBox;
+      if (cleanBox) product.isProtector = true;
+    }
+
+    if (compatibleModels !== undefined) {
+      product.compatibleModels = normalizeModels(compatibleModels);
+    }
+
+    if (addModel) {
+      const clean = String(addModel).trim();
+      if (clean) {
+        const exists = (product.compatibleModels || []).some(
+          (m) => m.toLowerCase() === clean.toLowerCase()
+        );
+        if (!exists) {
+          product.compatibleModels.push(clean);
+        }
+      }
+      product.isProtector = true;
+    }
+
+    if (removeModel) {
+      const target = String(removeModel).trim().toLowerCase();
+      product.compatibleModels = (product.compatibleModels || []).filter(
+        (m) => m.toLowerCase() !== target
+      );
+    }
+
+    await product.save();
+    const populated = await product.populate('category', 'name');
+    res.json(populated);
+  } catch (error) {
+    res.status(500).json({ message: error.message });
+  }
+});
+
 // PUT /api/products/:id
 router.put('/:id', requirePermission('inventory_manage'), async (req, res) => {
   try {
@@ -225,6 +346,26 @@ router.put('/:id', requirePermission('inventory_manage'), async (req, res) => {
         product[f] = f === 'sku' ? String(req.body[f]).toUpperCase().trim() : req.body[f];
       }
     });
+
+    if (req.body.isProtector !== undefined) {
+      product.isProtector = Boolean(req.body.isProtector);
+    }
+
+    if (req.body.boxNumber !== undefined) {
+      const cleanBox = String(req.body.boxNumber || '').trim().toUpperCase();
+      if (cleanBox && cleanBox !== product.boxNumber) {
+        const dup = await Product.findOne({ boxNumber: cleanBox, _id: { $ne: product._id } });
+        if (dup) {
+          return res.status(400).json({ message: `Box number "${cleanBox}" is already assigned to ${dup.name}` });
+        }
+      }
+      product.boxNumber = cleanBox;
+      if (cleanBox) product.isProtector = true;
+    }
+
+    if (req.body.compatibleModels !== undefined) {
+      product.compatibleModels = normalizeModels(req.body.compatibleModels);
+    }
 
     // Allow manual stock adjustment (including setting stock to 0 before deleting entity)
     if (req.body.stock !== undefined && req.body.stock !== '') {
@@ -290,7 +431,6 @@ router.post('/:id/restock', requirePermission('inventory_manage'), async (req, r
 });
 
 // DELETE /api/products/:id
-// Requires inventory_delete permission (Admin by default, grantable via RBAC) and strictly enforces stock === 0
 router.delete('/:id', requirePermission('inventory_delete'), async (req, res) => {
   try {
     const product = await Product.findById(req.params.id);

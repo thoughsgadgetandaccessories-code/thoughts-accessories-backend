@@ -69,7 +69,7 @@ function buildInvoiceHtml(sale) {
       <tr>
         <td style="padding:10px 8px;border-bottom:1px solid #E2E8F0;">${idx + 1}</td>
         <td style="padding:10px 8px;border-bottom:1px solid #E2E8F0;">
-          <div style="font-weight:600;color:#0F172A;">${item.name}</div>
+          <div style="font-weight:600;color:#0F172A;">${item.name}${item.deviceModel ? ` <span style="font-weight:500;color:#0F766E;">(${item.deviceModel})</span>` : ''}</div>
           <div style="font-size:11px;color:#64748B;">SKU: ${item.sku}${item.imeiOrSerial ? ` | IMEI/SN: ${item.imeiOrSerial}` : ''}</div>
         </td>
         <td style="padding:10px 8px;border-bottom:1px solid #E2E8F0;text-align:center;">${item.warrantyMonths > 0 ? `${item.warrantyMonths} mo` : 'No Warranty'}</td>
